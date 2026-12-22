@@ -1,0 +1,79 @@
+# ---------------------------------------------------------------------------
+# Local data and experiment outputs (must never be committed)
+# ---------------------------------------------------------------------------
+# ~131 GB preference data + extracted images, and ~1.7 GB local eval runs.
+/data/
+/runs/
+
+# Model weights, checkpoints, compressed deltas, and optimizer states.
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.h5
+*.msgpack
+*.onnx
+*.engine
+*.pkl
+*.pickle
+
+# Training/evaluation logs and tabular dumps.
+*.log
+*.jsonl
+*.parquet
+events.out.tfevents.*
+**/events.out.tfevents.*
+tensorboard/
+wandb/
+logs/
+
+# Extracted images and generated visualizations.
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.gif
+*.tif
+*.tiff
+images/
+outputs/
+output/
+generated/
+checkpoints/
+compressed/
+final_model.pth
+
+# Python / tooling caches.
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.cache/
+.hf_cache/
+
+# Local configuration, secrets, and editor files.
+.env
+.env.*
+*.local.yaml
+*.key
+*.pem
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.tmp
+
+# Local installs and exported experiments
+*.egg-info/
+.venv/
+build/
+dist/
+checkpoint-*/
+*.zip
+*.tar*
+*.csv

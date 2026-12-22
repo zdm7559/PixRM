@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pixrm"
+version = "0.1.0"
+description = "PixRM: a multimodal image-editing reward model with pointwise scoring and uncertainty-aware preference training."
+readme = "README.md"
+requires-python = ">=3.10"
+
+# Versions below were validated together on Python 3.10 / CUDA 12.4 with
+# torch 2.5.1, transformers 4.57.6, peft 0.21.3, trl 0.29.1 and deepspeed 0.19.9.
+dependencies = [
+    "torch>=2.5.1",
+    "transformers>=4.57.6,<5.0",
+    "peft>=0.21.3",
+    "accelerate>=1.15.0",
+    "trl>=0.29.1",
+    "datasets>=4.8.4",
+    "safetensors>=0.8.0",
+    "PyYAML>=6.0.4",
+    "omegaconf>=2.4.0",
+    "fire>=0.7.1",
+    "numpy>=2.2.6",
+    "pillow>=12.0.0",
+    "tqdm>=4.70.1",
+    "scipy>=1.15.3",
+    "pyarrow>=25.0.1",
+    "matplotlib>=3.10.9",
+    "tensorboard>=2.22.0",
+]
+
+[project.optional-dependencies]
+# DeepSpeed is only needed for the training entry (ZeRO-2 is configured in
+# PixRM/config/ds_config/zero2.json); inference and evaluation do not need it.
+train = ["deepspeed>=0.19.9"]
+# FlashAttention-2 is optional. Training/eval fall back to PyTorch SDPA when it
+# is unavailable or when disable_flash_attn2 is set in the YAML config.
+flash = ["flash-attn>=2.7.4.post1"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+include = ["PixRM*", "scripts*"]
+
+[tool.setuptools.package-data]
+PixRM = [
+    "config/*.yaml",
+    "config/ds_config/*.json",
+    "evaluate/templates/image_edition/*.txt",
+    "evaluate/templates/image_edition_aurora/*.txt",
+]

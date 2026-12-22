@@ -1,0 +1,24 @@
+{
+    "_comment": "DeepSpeed ZeRO-2 recipe for PixRM/Qwen3-VL-4B Pure-LoRA. BF16/FP16, micro-batch and accumulation are delegated to Hugging Face Trainer via 'auto'; the YAML is the source of truth. See PixRM/config/README.md.",
+    "fp16": {
+        "enabled": "auto",
+        "loss_scale": 0,
+        "loss_scale_window": 1000,
+        "initial_scale_power": 16,
+        "hysteresis": 2,
+        "min_loss_scale": 1
+    },
+    "bf16": {
+        "enabled": "auto"
+    },
+    "train_micro_batch_size_per_gpu": "auto",
+    "train_batch_size": "auto",
+    "gradient_accumulation_steps": "auto",
+    "zero_optimization": {
+        "stage": 2,
+        "overlap_comm": true,
+        "contiguous_gradients": true,
+        "sub_group_size": 1000000000.0,
+        "reduce_bucket_size": "auto"
+    }
+}

@@ -1,0 +1,97 @@
+# ---------------------------------------------------------------------------
+# PixRM / Qwen3-VL-4B Pure-LoRA recipe (training, inference, evaluation)
+# ---------------------------------------------------------------------------
+# Run from the repository root.  Paths are relative and data/runs are local-only
+# (ignored by .gitignore).  See PixRM/config/README.md for the field guide.
+
+# Reward head: two independent FP32 MLP heads (Instruction Following, Visual
+# Quality); each head emits [mu, log_sigma] and the fuser averages the heads.
+rm_head_type: "ranknet_multi_head"
+# "mean" averages the two dimension heads (the released recipe); "sum" adds
+# means and variances, "min" takes the element-wise minimum.
+pooling_strategy: "mean"
+
+# Joint vision-language LoRA.  vision_lora=True applies adapters to visual
+# linear layers as well as language layers; only the modules excluded below are
+# left outside LoRA.  The base weights stay frozen by PEFT.
+lora_enable: True
+vision_lora: True
+freeze_vision_tower: False
+freeze_llm: False
+tune_merger: True
+trainable_visual_layers: 0
+
+# Base model.  Override with PIXRM_BASE_MODEL (default shown is a placeholder):
+#   export PIXRM_BASE_MODEL=/path/to/Qwen3-VL-4B-Instruct
+model_name_or_path: "${oc.env:PIXRM_BASE_MODEL,/path/to/Qwen3-VL-4B-Instruct}"
+
+# LoRA rank 32 (alpha=64, dropout=0.05).  "namespan" is a legacy key name;
+# lm_head, rm_head and embed_tokens are handled outside LoRA on purpose.
+num_lora_modules: -1
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_namespan_exclude: ["lm_head", "rm_head", "embed_tokens"]
+
+# Data Configuration
+# train/valid JSON files are produced by scripts/prepare_pairs.py.  Ties are
+# isolated in ties.json and never enter this pairwise training config.
+tied_threshold: null
+max_pixels: 200704 # 256 * 28 * 28
+min_pixels: 200704
+with_instruction: True
+# Prompt dimension for single-head recipes; the multi-head recipe always builds
+# separate dim1 (Instruction Following) and dim2 (Visual Quality) prompts.
+reward_dim: overall_detail
+
+train_json_list:
+  - "data/pairs4b/train.json"
+test_json_list:
+  - ["Valid_1000", ["data/pairs4b/valid_1000.json"]]
+
+soft_label: False
+# Training appends this config's stem to output_dir; see train_qwen_vl_edit.py.
+output_dir: "runs/pure_lora_qwen3_vl_4b"
+use_special_tokens: True
+reward_token: "special"   # read the hidden state at <|Reward|>
+output_dim: 2             # [mu, log_sigma] per reward head
+loss_type: "uncertainty"
+
+# Training Configuration (effective batch size = 16; e.g. 4 GPU: bs=2, ga=2; 2 GPU: bs=2, ga=4)
+# The main README reports the 1-epoch checkpoint (checkpoint-6030); this config
+# keeps the full 2-epoch schedule. Retain the target checkpoint before
+# save_total_limit rotates it out.
+disable_flash_attn2: False
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 2
+num_train_epochs: 2
+learning_rate: 1.0e-5
+rm_head_lr: 3.0e-5
+special_token_lr: 3.0e-5
+weight_decay: 0.01
+max_grad_norm: 1.0
+warmup_ratio: 0.05
+lr_scheduler_type: "cosine"
+gradient_checkpointing: True
+gradient_checkpointing_kwargs: {"use_reentrant": False}
+
+# Evaluation, Logging, and Disk Protection
+eval_strategy: "steps"
+save_strategy: "steps"
+logging_steps: 50
+eval_epochs: 0.25
+save_epochs: 0.25
+save_total_limit: 2
+save_only_model: True
+save_full_model: True
+visualization_steps: 1000
+report_to: "tensorboard"
+
+# System Configuration
+# DeepSpeed ZeRO-2 + BF16; FlashAttention-2 is used when installed and
+# disable_flash_attn2 is False, otherwise the model falls back to SDPA.
+bf16: True
+torch_dtype: "bfloat16"
+deepspeed: "PixRM/config/ds_config/zero2.json"
+dataloader_num_workers: 2
