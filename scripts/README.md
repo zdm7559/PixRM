@@ -48,7 +48,7 @@ PYTHONPATH=. python scripts/eval_bench_and_valid.py \
   --out-json runs/pure_lora_qwen3_vl_4b/eval_bench_and_valid.json
 ```
 
-输出 EditReward-Bench 严格组排序/配对准确率，以及全量 `valid.json`（6,780 对）和 Valid-1000（含 `top_half_by_gap` 分值校准）指标。
+输出 EditReward-Bench 严格组排序/配对准确率，以及全量 `valid.json`（6,780 对）和 Valid-1000（含 `top_half_by_gap` 分值校准）指标。注：`checkpoint-6030_delta.pt` 为两阶段续训（2 卡 0.25 ep + 4 卡 0.75 ep）的累计 1.00 epoch 检查点；单阶段 4 卡从零复现时 1.00 epoch 对应 `checkpoint-8040_delta.pt`。
 
 ## 5. 跨库 OOD 基准评测
 

@@ -58,9 +58,12 @@ output_dim: 2             # [mu, log_sigma] per reward head
 loss_type: "uncertainty"
 
 # Training Configuration (effective batch size = 16; e.g. 4 GPU: bs=2, ga=2; 2 GPU: bs=2, ga=4)
-# The main README reports the 1-epoch checkpoint (checkpoint-6030); this config
-# keeps the full 2-epoch schedule. Retain the target checkpoint before
-# save_total_limit rotates it out.
+# For a single-stage 4-GPU run from scratch, 1.00 epoch corresponds to
+# checkpoint-8040 (8,042 steps/epoch, save_steps=2,010). The main README's
+# reported 1.00-epoch checkpoint (checkpoint-6030) came from a two-stage run
+# (0.25 ep on 2 GPUs + load_from_pretrained 0.75 ep on 4 GPUs = 8,040 steps).
+# This config keeps the full 2-epoch schedule; retain the target checkpoint
+# before save_total_limit rotates it out.
 disable_flash_attn2: False
 per_device_train_batch_size: 2
 per_device_eval_batch_size: 4
