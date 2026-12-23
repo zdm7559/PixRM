@@ -1,21 +1,19 @@
-r"""Evaluate PixRM on three external image-editing benchmarks.
+r"""Evaluate PixRM on external image-editing benchmarks.
 
 1. **GenAI-Bench** (TIGER-Lab/GenAI-Bench, ``image_edition``; test=983,
    test_v1=919 pairs): pairwise accuracy with and without ties.  The dataset is
    fetched through Hugging Face ``datasets``.
 2. **AURORA-Bench** (McGill-NLP/AURORA human ratings; 2,000 items -> 4,000
    pairs): pairwise accuracy with/without ties and pointwise Spearman.
-3. **ImagenHub** (Text-Guided IE; 179 prompts x 8 models = 1,432 items):
-   Spearman v1/v2 and per-model correlations.
 
 The README reports the no-tie pairwise accuracy for GenAI-Bench and
-AURORA-Bench.  This script keeps the existing local path names
-(``data/ext_bench/...``); AURORA and ImagenHub JSON files must be prepared
-locally, while GenAI-Bench is downloaded by ``datasets`` on first use.
+AURORA-Bench.  AURORA JSON files must be prepared locally under
+``data/ext_bench/aurora``, while GenAI-Bench is downloaded by ``datasets`` on
+first use.
 
 Run from the repository root::
 
-    PYTHONPATH=. python scripts/eval_external_3benchmarks.py \
+    PYTHONPATH=. python scripts/eval_external_benchmarks.py \
         --config PixRM/config/PixRM-Qwen3-VL-4B-PureLoRA.yaml \
         --delta-ckpt runs/pure_lora_qwen3_vl_4b/compressed/checkpoint-6030_delta.pt \
         --label ep1.00 --out-json runs/pure_lora_qwen3_vl_4b/external_ep1.json
@@ -24,20 +22,16 @@ Run from the repository root::
 __all__ = [
     "evaluate_genai_bench",
     "evaluate_aurora_bench",
-    "evaluate_imagenhub",
     "main",
 ]
 import argparse
 import json
-import math
-import os
 import time
 from collections import defaultdict
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
-import torch
 from datasets import load_dataset
 from scipy.stats import spearmanr
 
@@ -114,7 +108,6 @@ def evaluate_aurora_bench(model, processor, model_config, data_config, aurora_di
         p1 = aurora_root / rel_p
         if p1.is_file():
             return p1
-        # Some zips extract without the leading 'human_ratings/' or with an extra folder
         if rel_p.startswith("human_ratings/"):
             p2 = aurora_root / rel_p[len("human_ratings/"):]
             if p2.is_file():
@@ -135,7 +128,6 @@ def evaluate_aurora_bench(model, processor, model_config, data_config, aurora_di
         desc="AURORA-Bench (2000 imgs)",
     )
 
-    # 1. Pairwise evaluation (group by input + prompt -> all pairs among models)
     by_prompt = defaultdict(list)
     by_model = defaultdict(list)
     for r, pred in zip(valid_rows, preds):
@@ -158,7 +150,6 @@ def evaluate_aurora_bench(model, processor, model_config, data_config, aurora_di
     acc_ties = calc_accuracy_with_ties(human_labels, model_diffs)
     acc_noties = calc_accuracy_without_ties(human_labels, model_diffs)
 
-    # 2. Pointwise Spearman
     per_model_spearman = {}
     for m, lst in by_model.items():
         r_val, _ = spearmanr([x["pred"] for x in lst], [x["score"] for x in lst])
@@ -178,88 +169,23 @@ def evaluate_aurora_bench(model, processor, model_config, data_config, aurora_di
     }
 
 
-def evaluate_imagenhub(model, processor, model_config, data_config, imagenhub_json: str, batch_size: int, device: str):
-    """Score ImagenHub and compute v1/v2 Spearman correlations."""
-    min_pixels = getattr(data_config, "min_pixels", None) or 200704
-    max_pixels = getattr(data_config, "max_pixels", None) or 200704
-    with open(imagenhub_json, "r", encoding="utf-8") as f:
-        rows = json.load(f)
-
-    items = [(r["input_path"], r["output_path"], r["instruction"]) for r in rows]
-    preds = score_items_batched(
-        model, processor, items, model_config.use_special_tokens,
-        min_pixels, max_pixels, batch_size=batch_size, device=device,
-        desc="ImagenHub TIE (1432 imgs)",
-    )
-
-    by_model = defaultdict(list)
-    by_prompt = defaultdict(list)
-    for r, pred in zip(rows, preds):
-        gt = float(r["score"])
-        by_model[r["model"]].append((gt, float(pred)))
-        by_prompt[r["filename"]].append((gt, float(pred)))
-
-    # v1: per-model Spearman + tanh(mean(r))
-    per_model_r = {}
-    for m, lst in by_model.items():
-        r_val, _ = spearmanr([x[1] for x in lst], [x[0] for x in lst])
-        per_model_r[m] = float(r_val)
-    mean_model_r = float(np.mean(list(per_model_r.values())))
-    eval_bench_v1_r = float((math.exp(2 * mean_model_r) - 1) / (math.exp(2 * mean_model_r) + 1))
-
-    # Fisher-Z proper average
-    zs = [math.atanh(max(-0.9999, min(0.9999, r))) for r in per_model_r.values()]
-    fisher_z_r = float(math.tanh(np.mean(zs)))
-
-    # v2: per-prompt Spearman & global Z-score Spearman
-    per_prompt_rs = []
-    all_gt, all_zpred = [], []
-    for uid, lst in by_prompt.items():
-        gt_l = [x[0] for x in lst]
-        pr_l = [x[1] for x in lst]
-        rp, _ = spearmanr(pr_l, gt_l)
-        if not np.isnan(rp):
-            per_prompt_rs.append(float(rp))
-        mu, sd = float(np.mean(pr_l)), float(np.std(pr_l))
-        z_l = [(x - mu) / sd if sd > 1e-6 else 0.0 for x in pr_l]
-        all_gt.extend(gt_l)
-        all_zpred.extend(z_l)
-
-    v2_per_prompt_r = float(np.mean(per_prompt_rs))
-    v2_zscore_r = float(spearmanr(all_zpred, all_gt)[0])
-    global_raw_r = float(spearmanr(preds, [float(r["score"]) for r in rows])[0])
-
-    return {
-        "total_images": len(rows),
-        "eval_bench_v1_spearman": eval_bench_v1_r,
-        "mean_per_model_spearman": mean_model_r,
-        "fisher_z_per_model_spearman": fisher_z_r,
-        "v2_avg_per_prompt_spearman": v2_per_prompt_r,
-        "v2_global_zscore_spearman": v2_zscore_r,
-        "global_raw_spearman": global_raw_r,
-        "per_model_spearman": per_model_r,
-    }
-
-
 def main():
     """CLI entry point."""
-    parser = argparse.ArgumentParser(description="Evaluate an PixRM delta checkpoint on 3 external benchmarks.")
+    parser = argparse.ArgumentParser(description="Evaluate a PixRM delta checkpoint on external benchmarks.")
     parser.add_argument("--config", required=True, help="Path to the PixRM YAML config.")
     parser.add_argument("--delta-ckpt", required=True, help="Path to *_delta.pt.")
     parser.add_argument("--label", required=True, help="Label written into the output JSON.")
     parser.add_argument("--aurora-dir", default="data/ext_bench/aurora")
-    parser.add_argument("--imagenhub-json", default="data/ext_bench/imagenhub_tie/imagenhub_tie.json")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--out-json", required=True)
     args = parser.parse_args()
 
     t0 = time.time()
-    print(f"=== External 3-Benchmark Eval [{args.label}] ===", flush=True)
+    print(f"=== External Benchmarks Eval [{args.label}] ===", flush=True)
     model, processor, model_config, data_config = load_model(args.config, args.delta_ckpt, device="cuda")
 
     genai = evaluate_genai_bench(model, processor, model_config, data_config, args.batch_size, device="cuda")
     aurora = evaluate_aurora_bench(model, processor, model_config, data_config, args.aurora_dir, args.batch_size, device="cuda")
-    imagenhub = evaluate_imagenhub(model, processor, model_config, data_config, args.imagenhub_json, args.batch_size, device="cuda")
 
     elapsed = time.time() - t0
     summary = {
@@ -268,7 +194,6 @@ def main():
         "elapsed_sec": round(elapsed, 1),
         "genai_bench": genai,
         "aurora_bench": aurora,
-        "imagenhub": imagenhub,
     }
     out_path = Path(args.out_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -278,7 +203,6 @@ def main():
     print(f"  GenAI-Bench test (983):   acc_with_ties={genai['test']['acc_with_ties']*100:.2f}% | no_ties={genai['test']['acc_without_ties']*100:.2f}%", flush=True)
     print(f"  GenAI-Bench test_v1(919): acc_with_ties={genai['test_v1']['acc_with_ties']*100:.2f}% | no_ties={genai['test_v1']['acc_without_ties']*100:.2f}%", flush=True)
     print(f"  AURORA-Bench (4000 pairs): acc_with_ties={aurora['acc_with_ties']*100:.2f}% | no_ties={aurora['acc_without_ties']*100:.2f}% | Spearman={aurora['pointwise_global_spearman']*100:.2f}", flush=True)
-    print(f"  ImagenHub (1432 imgs):    v1={imagenhub['eval_bench_v1_spearman']*100:.2f} | mean_model={imagenhub['mean_per_model_spearman']*100:.2f} | v2_zscore={imagenhub['v2_global_zscore_spearman']*100:.2f} | raw={imagenhub['global_raw_spearman']*100:.2f}", flush=True)
 
 
 if __name__ == "__main__":

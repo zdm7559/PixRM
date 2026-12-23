@@ -53,16 +53,29 @@ PYTHONPATH=. python scripts/eval_bench_and_valid.py \
 ## 5. 跨库 OOD 基准评测
 
 ```bash
-PYTHONPATH=. python scripts/eval_external_3benchmarks.py \
+PYTHONPATH=. python scripts/eval_external_benchmarks.py \
   --config PixRM/config/PixRM-Qwen3-VL-4B-PureLoRA.yaml \
   --delta-ckpt runs/pure_lora_qwen3_vl_4b/compressed/checkpoint-6030_delta.pt \
   --label ep1.00 \
   --out-json runs/pure_lora_qwen3_vl_4b/external_ep1.json
 ```
 
-GenAI-Bench 通过 Hugging Face `datasets` 加载；AURORA-Bench JSON 文件放置于 `data/ext_bench/`（脚本同时可选支持 ImagenHub 连续相关性评测）。主 README 统一汇报 `genai_bench` 与 `aurora_bench` 的**无平局配对准确率**。
+GenAI-Bench 通过 Hugging Face `datasets` 加载；AURORA-Bench JSON 文件放置于 `data/ext_bench/`。主 README 统一汇报 `genai_bench` 与 `aurora_bench` 的**无平局配对准确率**。
 
-## 6. 单图推理
+## 6. 多模型横向对比评测（开源 VLM / 奖励模型）
+
+使用统一的 3 基准评测入口 `scripts/eval_baselines.py`，支持 `vllm`、`hf_chat`、`internvl`、`editscore`、`unifiedreward` 后端以及 `--benchmarks` 子集拆分与原子汇总：
+
+```bash
+PYTHONPATH=. python scripts/eval_baselines.py \
+  --name InternVL3_5-4B \
+  --model_path /path/to/InternVL3_5-4B \
+  --backend vllm --eval_mode pairwise_judge --max_new_tokens 512
+```
+
+结果默认输出到 `runs/eval_baselines/<name>/eval_summary.json`。
+
+## 7. 单图推理
 
 ```bash
 python -m PixRM.infer_vl_edit \

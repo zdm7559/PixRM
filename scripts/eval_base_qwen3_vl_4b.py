@@ -10,9 +10,7 @@ templates and parsing protocols under ``PixRM/evaluate/templates/``:
    ``pairwise.txt``.
 3. AURORA-Bench (McGill-NLP/AURORA human_ratings: 4,000 pairwise comparisons) ->
    ``pairwise_aurora.txt`` (supports ``--shard_idx``/``--num_shards``).
-4. ImagenHub (Text-Guided IE: 1,432 images) -> ``viescore.txt``
-   (VIEScore O = sqrt(min(s1, s2) * min(s3, s4))).
-5. ``valid_1000.json`` (1,000 non-tie held-out pairs, 50/50 randomized L/R swap
+4. ``valid_1000.json`` (1,000 non-tie held-out pairs, 50/50 randomized L/R swap
    to measure positional bias) -> ``pairwise_3pair.txt`` (forced binary
    choice).
 """
@@ -21,7 +19,6 @@ import glob
 import hashlib
 import io
 import json
-import math
 import os
 import random
 import re
@@ -30,12 +27,10 @@ from collections import defaultdict
 from itertools import combinations
 from pathlib import Path
 
-import numpy as np
 import pyarrow.parquet as pq
 import torch
 from datasets import load_dataset
 from PIL import Image
-from scipy.stats import spearmanr
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
@@ -45,7 +40,6 @@ __all__ = [
     "run_editreward_bench",
     "run_valid_1000",
     "run_genai_bench",
-    "run_imagenhub",
     "run_aurora_shard",
     "main",
 ]
@@ -154,7 +148,7 @@ def generate_batched_lazy(
     return outputs_text
 
 
-# ---- Official pairwise & VIEScore response parsers ----
+# ---- Official pairwise response parsers ----
 
 def parse_2pair_response(response: str) -> str:
     patterns = [
@@ -255,38 +249,6 @@ def parse_multi_pair_response(response: str, comparison_type: str) -> str:
         if win == right_l:
             return f"{right_l}>{left_l}"
     return "Unknown"
-
-
-def parse_viescore_response(response: str) -> tuple[list[float] | None, float | None, float | None]:
-    """Parse [s1, s2, s3, s4] from VIEScore JSON output.
-    Returns (scores_4, vie_overall=sqrt(min(s1,s2)*min(s3,s4)), mean_score).
-    """
-    scores = None
-    json_blocks = re.findall(r"\{[^{}]*\"score\"[^{}]*\}", response, re.DOTALL | re.IGNORECASE)
-    for blk in reversed(json_blocks):
-        try:
-            obj = json.loads(blk)
-            if isinstance(obj.get("score"), list) and len(obj["score"]) >= 4:
-                scores = [float(x) for x in obj["score"][:4]]
-                break
-        except Exception:
-            pass
-    if scores is None:
-        m = re.search(
-            r"\"?score\"?\s*:\s*\[\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+(?:\.[0-9]+)?)",
-            response,
-            re.IGNORECASE,
-        )
-        if m:
-            scores = [float(m.group(i)) for i in range(1, 5)]
-    if scores is None:
-        return None, None, None
-    scores = [max(0.0, min(10.0, x)) for x in scores]
-    sc = min(scores[0], scores[1])
-    pq_s = min(scores[2], scores[3])
-    overall = math.sqrt(sc * pq_s)
-    mean_s = float(np.mean(scores))
-    return scores, overall, mean_s
 
 
 # ---- Benchmark runners ----
@@ -526,94 +488,6 @@ def run_genai_bench(model, processor, batch_size: int, max_new_tokens: int, devi
     return out
 
 
-def run_imagenhub(model, processor, imagenhub_json: str, batch_size: int, max_new_tokens: int, device: str, min_pixels: int, max_pixels: int, out_dir: Path, limit_rows: int | None = None):
-    rows = json.loads(Path(imagenhub_json).read_text(encoding="utf-8"))
-    if limit_rows is not None:
-        rows = rows[:limit_rows]
-    tmpl = load_template("image_edition/viescore.txt")
-    specs = []
-    for r in rows:
-        p = tmpl.replace("<source_prompt>", "").replace("<target_prompt>", "")
-        p = p.replace("<instruct_prompt>", r["instruction"])
-        specs.append((p, [
-            ("<source_image>", r["input_path"]),
-            ("<output_image>", r["output_path"]),
-        ]))
-
-    responses = generate_batched_lazy(
-        model, processor, specs, min_pixels=min_pixels, max_pixels=max_pixels,
-        batch_size=batch_size, max_new_tokens=max_new_tokens,
-        device=device, desc=f"Base ImagenHub VIEScore ({len(rows)} imgs)",
-    )
-
-    parsed_overall = []
-    parsed_mean = []
-    fail_cnt = 0
-    raw_records = []
-    for r, resp in zip(rows, responses):
-        s4, ov, mn = parse_viescore_response(resp)
-        if ov is None:
-            fail_cnt += 1
-            ov = 5.0
-            mn = 5.0
-        parsed_overall.append(ov)
-        parsed_mean.append(mn)
-        raw_records.append({
-            "filename": r["filename"],
-            "model": r["model"],
-            "gt": float(r["score"]),
-            "scores_4": s4,
-            "vie_overall": ov,
-            "mean_score": mn,
-            "response": resp,
-        })
-    (out_dir / "imagenhub_raw.json").write_text(
-        json.dumps(raw_records, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
-
-    def compute_spearman_suite(preds):
-        by_model = defaultdict(list)
-        by_prompt = defaultdict(list)
-        for r, pred in zip(rows, preds):
-            gt = float(r["score"])
-            by_model[r["model"]].append((gt, float(pred)))
-            by_prompt[r["filename"]].append((gt, float(pred)))
-        per_model_r = {}
-        for m, lst in by_model.items():
-            rv, _ = spearmanr([x[1] for x in lst], [x[0] for x in lst])
-            per_model_r[m] = 0.0 if np.isnan(rv) else float(rv)
-        mean_r = float(np.mean(list(per_model_r.values())))
-        v1_r = float((math.exp(2 * mean_r) - 1) / (math.exp(2 * mean_r) + 1))
-
-        all_gt, all_zp = [], []
-        per_prompt_rs = []
-        for uid, lst in by_prompt.items():
-            gt_l = [x[0] for x in lst]
-            pr_l = [x[1] for x in lst]
-            rp, _ = spearmanr(pr_l, gt_l)
-            if not np.isnan(rp):
-                per_prompt_rs.append(float(rp))
-            mu, sd = float(np.mean(pr_l)), float(np.std(pr_l))
-            z_l = [(x - mu) / sd if sd > 1e-6 else 0.0 for x in pr_l]
-            all_gt.extend(gt_l)
-            all_zp.extend(z_l)
-        return {
-            "eval_bench_v1_spearman": v1_r,
-            "mean_per_model_spearman": mean_r,
-            "v2_avg_per_prompt_spearman": float(np.mean(per_prompt_rs)) if per_prompt_rs else 0.0,
-            "v2_global_zscore_spearman": float(spearmanr(all_zp, all_gt)[0]) if len(all_gt) > 2 else 0.0,
-            "global_raw_spearman": float(spearmanr(preds, [float(r["score"]) for r in rows])[0]) if len(rows) > 2 else 0.0,
-            "per_model_spearman": per_model_r,
-        }
-
-    return {
-        "total_images": len(rows),
-        "parse_fail_count": fail_cnt,
-        "viescore_overall": compute_spearman_suite(parsed_overall),
-        "mean4_score": compute_spearman_suite(parsed_mean),
-    }
-
-
 def build_aurora_pairs(aurora_dir: str):
     aurora_root = Path(aurora_dir)
     rows = json.loads((aurora_root / "aurora_human_ratings.json").read_text(encoding="utf-8"))
@@ -727,7 +601,6 @@ def main():
     parser.add_argument("--bench_dir", default="data/EditReward-Bench")
     parser.add_argument("--valid_json", default="data/pairs4b/valid_1000.json")
     parser.add_argument("--aurora_dir", default="data/ext_bench/aurora")
-    parser.add_argument("--imagenhub_json", default="data/ext_bench/imagenhub_tie/imagenhub_tie.json")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -739,7 +612,6 @@ def main():
     er_res = run_editreward_bench(model, processor, args.bench_dir, args.batch_size, args.max_new_tokens, device, 200704, 200704, out_dir)
     ga_res = run_genai_bench(model, processor, args.batch_size, args.max_new_tokens, device, 200704, 200704, out_dir)
     au_res = run_aurora_shard(model, processor, args.aurora_dir, 0, 1, args.batch_size, args.max_new_tokens, device, 200704, 200704, out_dir)
-    ih_res = run_imagenhub(model, processor, args.imagenhub_json, args.batch_size, args.max_new_tokens, device, 200704, 200704, out_dir)
     v_res = run_valid_1000(model, processor, args.valid_json, args.batch_size, args.max_new_tokens, device, 200704, 200704, out_dir)
 
     unified = {
@@ -749,7 +621,6 @@ def main():
         "editreward_bench": er_res,
         "genai_bench": ga_res,
         "aurora_bench": au_res,
-        "imagenhub": ih_res,
         "valid_1000": v_res,
     }
     (out_dir / "eval_summary.json").write_text(json.dumps(unified, indent=2), encoding="utf-8")

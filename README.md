@@ -33,6 +33,25 @@
 | 三候选 | 150 | 38 · 25.33% | 61 · 40.67% |
 | 四候选 | 148 | 9 · 6.08% | 12 · 8.11% |
 
+### 多模型横向对比
+
+在同一套评测代码与统计口径下，将 **PixRM（Qwen3-VL-4B Pure LoRA）** 与原基座及 7 个开源多模态大模型 / 专业图像编辑奖励模型进行横向对比（均在本地全量评测）：
+
+| 模型 | 评测范式 | EditReward-Bench Overall (`K=2 / K=3 / K=4`) | GenAI-Bench `test_v1`（含平局 / 无平局） | GenAI-Bench `test`（含平局） | AURORA-Bench（含平局 / 无平局） |
+|---|---|---:|---:|---:|---:|
+| **PixRM-4B (`checkpoint-6030`)** | Pointwise RM | 38.05% (`68.42 / 40.67 / 8.11`) | **62.79%** / **83.10%** | **61.65%** | 51.90% / **70.72%** |
+| **PixRM-4B (`checkpoint-8040`)** | Pointwise RM | **38.52%** (`63.91 / 44.00 / 10.14`) | 59.74% / 80.12% | 58.49% | 51.40% / 68.42% |
+| `Qwen3-VL-4B-Instruct`（原基座） | Pairwise Judge | 29.23% (`59.40 / 25.33 / 6.08`) | 31.45% / 56.46% | 32.55% | 36.90% / 64.31% |
+| `EditScore-Qwen3-VL-4B-Instruct` | Pointwise SC/PQ | 28.31% (`54.89 / 28.00 / 4.73`) | 60.07% / 76.94% | 59.51% | **54.07%** / 68.33% |
+| `InternVL3_5-4B` | Pairwise Judge | 27.38% (`48.87 / 28.67 / 6.76`) | 49.18% / 75.35% | 50.66% | 41.23% / 68.20% |
+| `Qwen3-VL-4B-Thinking` | Pairwise Judge | 22.97% (`51.88 / 18.67 / 1.35`) | 56.26% / 71.57% | 56.36% | 47.88% / 59.01% |
+| `gemma-4-E4B-it` | Pairwise Judge | 17.40% (`40.60 / 12.67 / 1.35`) | 35.15% / 61.23% | 35.71% | 30.35% / 50.97% |
+| `UnifiedReward-2.0-qwen35-9b` | Pairwise RM | 29.70% (`54.14 / 28.67 / 8.78`) | 49.51% / 73.36% | 49.75% | 37.67% / 61.40% |
+| `Qwen3.5-9B` | Pairwise Judge | 25.29% (`54.89 / 20.67 / 3.38`) | 37.00% / 44.53% | 37.03% | 33.15% / 45.49% |
+| `gemma-4-12B-it` | Pairwise Judge | 35.27% (`62.41 / 36.67 / 9.46`) | 54.52% / 82.70% | 54.73% | 42.40% / **70.72%** |
+
+注：`EditScore-Qwen3-VL-4B-Instruct` 按其官方 0–25 SC/PQ Pointwise 协议合并 LoRA 后独立打分；其余对比模型均使用 `PixRM/evaluate/templates/` 下的成对评委提示由 [scripts/eval_baselines.py](scripts/eval_baselines.py) 统一评测（`Qwen3.5-9B` 与 `gemma-4` 关闭 thinking 模式，无法解析的输出计为 `Unknown` 并纳入分母）。
+
 ### 高分差样本与覆盖率
 
 - **选择性预测**：在 Valid-1000 上按预测分差 $|\mu_A - \mu_B|$ 降序取前 50% 样本（500 对），准确率由 74.70% 提升至 **87.0%**。评测脚本同步输出 `top_half_by_gap` 指标，便于直接验证分值校准度。
@@ -76,7 +95,7 @@ $$
 | `PixRM/config/`、`utils/` | [训练配方](PixRM/config/PixRM-Qwen3-VL-4B-PureLoRA.yaml) · [ZeRO-2](PixRM/config/ds_config/zero2.json) · [参数解析](PixRM/utils/parser.py) |
 | `PixRM/` | [训练](PixRM/train_qwen_vl_edit.py) · [推理命令行](PixRM/infer_vl_edit.py) · [可复用推理类](PixRM/inference_vl_edit.py) |
 | `PixRM/evaluate/` | [准确率与平局阈值](PixRM/evaluate/calc_accuracy.py) · [评委提示](PixRM/evaluate/templates/) |
-| `scripts/` | [数据](scripts/prepare_pairs.py) · [权重压缩](scripts/compress_pixrm_ckpt.py) · [基座](scripts/eval_base_qwen3_vl_4b.py) · [域内](scripts/eval_bench_and_valid.py) · [跨库](scripts/eval_external_3benchmarks.py) |
+| `scripts/` | [数据](scripts/prepare_pairs.py) · [权重压缩](scripts/compress_pixrm_ckpt.py) · [基座](scripts/eval_base_qwen3_vl_4b.py) · [域内](scripts/eval_bench_and_valid.py) · [跨库](scripts/eval_external_benchmarks.py) · [多模型对比](scripts/eval_baselines.py) |
 
 ## 复现实验
 
@@ -129,6 +148,6 @@ python -m PixRM.infer_vl_edit --config "$CFG" --checkpoint "$DELTA" \
 python -m scripts.eval_base_qwen3_vl_4b --out_dir runs/base_eval
 python -m scripts.eval_bench_and_valid --config "$CFG" \
   --delta-ckpt "$DELTA" --label ep1.00 --out-json runs/eval/domain.json
-python -m scripts.eval_external_3benchmarks --config "$CFG" \
+python -m scripts.eval_external_benchmarks --config "$CFG" \
   --delta-ckpt "$DELTA" --label ep1.00 --out-json runs/eval/external.json
 ```
